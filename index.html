@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>ギリギリストップ</title>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#f3f4f6; --card:#ffffff; --ink:#111827;
+    --accent:#2563eb; --ok:#16a34a; --ng:#ef4444; --muted:#6b7280;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:var(--bg); color:var(--ink);
+    font-family:"BIZ UDPGothic","Noto Sans JP",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    padding:16px;
+  }
+  .wrap{
+    width:min(760px,94vw); background:var(--card); border-radius:20px;
+    box-shadow:0 12px 36px rgba(0,0,0,.08); padding:clamp(14px,3vw,24px);
+  }
+  h1{margin:0 0 10px; text-align:center; font-size:clamp(20px,4.2vw,28px)}
+  .sub{margin:0; text-align:center; color:var(--muted); font-size:clamp(12px,2.8vw,14px)}
+  .row{display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; margin:14px 0}
+  .chip{
+    border:none; background:#e5e7eb; color:#111827; padding:10px 14px; border-radius:999px;
+    font-size:clamp(14px,3.6vw,16px); cursor:pointer;
+  }
+  .chip[aria-pressed="true"]{ background:var(--accent); color:#fff }
+  .speed{
+    display:flex; align-items:center; gap:10px; color:#111827;
+    font-size:clamp(14px,3.8vw,16px);
+  }
+  input[type=range]{ width:min(380px,68vw) }
+  .face{ font-size:clamp(22px,9vw,40px); line-height:1; }
+
+  /* バー */
+  #barbox{
+    position:relative; width:100%; height:clamp(36px,7.5vw,48px);
+    background:#e5e7eb; border-radius:16px; overflow:hidden; margin:12px 0 6px;
+  }
+  #bar{
+    position:absolute; left:0; top:0; height:100%; width:0%;
+    background:linear-gradient(90deg,#34d399,#22c55e);
+  }
+  /* にこにこゾーン（右端） */
+  #zone{
+    position:absolute; top:0; height:100%;
+    background:repeating-linear-gradient(
+      -45deg,
+      rgba(255,255,255,.5) 0 10px,
+      rgba(255,255,255,.7) 10px 20px
+    );
+    outline:2px dashed rgba(0,0,0,.25);
+    outline-offset:-2px;
+    pointer-events:none;
+  }
+  .scale{ display:flex; justify-content:space-between; color:#9ca3af; font-size:12px; }
+  .btn{
+    border:none; background:var(--accent); color:#fff; padding:14px 24px; border-radius:14px;
+    font-size:clamp(18px,4.6vw,22px); cursor:pointer;
+    min-width:clamp(180px,40vw,260px);
+  }
+  .btn:active{ transform:translateY(1px) }
+  .msg{ text-align:center; margin-top:8px; font-size:clamp(14px,3.6vw,16px) }
+  .stars{ text-align:center; margin-top:6px; color:#f59e0b; font-size:clamp(16px,5.2vw,22px) }
+</style>
+</head>
+<body>
+  <div class="wrap" role="group" aria-label="にこにこストップ">
+    <h1>ギリギリストップ</h1>
+    <p class="sub">ボタンをおして、とめよう！ みぎの「ギリギリゾーン」でとめられるかな？</p>
+
+    <!-- 難易度（ゾーンの広さ） -->
+    <div class="row" aria-label="むずかしさ">
+      <button class="chip" id="lv-easy"  aria-pressed="true">かんたん</button>
+      <button class="chip" id="lv-normal" aria-pressed="false">ふつう</button>
+      <button class="chip" id="lv-hard" aria-pressed="false">すごい</button>
+    </div>
+
+    <!-- はやさ -->
+    <div class="row speed">
+      <span class="face" aria-hidden="true">🐢</span>
+      <input type="range" id="speed" min="10" max="100" value="50" aria-label="はやさ">
+      <span class="face" aria-hidden="true">🐇</span>
+      <span id="speedText" style="min-width:5ch;text-align:center">ふつう</span>
+    </div>
+
+    <!-- バー本体 -->
+    <div id="barbox" aria-live="polite">
+      <div id="bar"></div>
+      <div id="zone" aria-hidden="true"></div>
+    </div>
+    <div class="scale"><span>スタート</span><span>ゴール</span></div>
+
+    <!-- 操作ボタン -->
+    <div class="row">
+      <button id="act" class="btn" aria-label="スタート（Space/EnterでもOK）">スタート</button>
+    </div>
+
+    <div class="msg" id="msg">Space / Enter でも できるよ。</div>
+    <div class="stars" id="stars" aria-label="きろく">⭐️ x 0</div>
+  </div>
+
+<script>
+(() => {
+  const act = document.getElementById('act');
+  const speed = document.getElementById('speed');
+  const speedText = document.getElementById('speedText');
+  const bar = document.getElementById('bar');
+  const zone = document.getElementById('zone');
+  const msg = document.getElementById('msg');
+  const starsEl = document.getElementById('stars');
+
+  const chips = {
+    easy:  document.getElementById('lv-easy'),
+    normal:document.getElementById('lv-normal'),
+    hard:  document.getElementById('lv-hard'),
+  };
+
+  // 設定：ゾーン幅（%）— 数字は見せないけど中で使うだけ
+  const ZONE_WIDTH = { easy: 8, normal: 5, hard: 3 }; // 右端からの幅
+  let level = 'easy';
+
+  let running = false;
+  let startAt = 0;
+  let dur = mapToDuration(+speed.value);
+  let cur = 0; // 0〜100
+  let raf = null;
+  let starCount = 0;
+
+  // 右端ゾーンを更新（視覚のみ）
+  function updateZone(){
+    const w = ZONE_WIDTH[level];           // 例: 8%
+    const left = Math.max(0, 100 - w);     // 92%
+    zone.style.left = left + '%';
+    zone.style.width = w + '%';
+  }
+
+  function mapToDuration(val){
+    // 10(おそい)→100(はやい) を 10000ms→1000ms に
+    return (110 - val) * 100;
+  }
+
+  function setLevel(key){
+    level = key;
+    for(const k in chips){
+      chips[k].setAttribute('aria-pressed', k === key ? 'true' : 'false');
+    }
+    updateZone();
+  }
+
+  // はやさテキスト
+  function updateSpeedText(v){
+    const n = +v;
+    speedText.textContent = n <= 30 ? 'ゆっくり' : n >= 80 ? 'はやい' : 'ふつう';
+  }
+
+  // 音声＆バイブ（対応端末のみ）
+  function say(text){
+    try{
+      if('speechSynthesis' in window){
+        const uttr = new SpeechSynthesisUtterance(text);
+        uttr.lang = 'ja-JP';
+        uttr.rate = 1;
+        speechSynthesis.cancel();
+        speechSynthesis.speak(uttr);
+      }
+    }catch(_){}
+  }
+  function buzz(ms=50){
+    try{ if(navigator.vibrate) navigator.vibrate(ms); }catch(_){}
+  }
+
+  function start(){
+    if(running) return;
+    running = true;
+    cur = 0;
+    bar.style.width = '0%';
+    dur = mapToDuration(+speed.value);
+    startAt = performance.now();
+    act.textContent = 'とめる';
+    msg.style.color = '#111827';
+    msg.textContent = '…すすんでいるよ…';
+    tick();
+  }
+
+  function stop(){
+    if(!running) return;
+    running = false;
+    if(raf) cancelAnimationFrame(raf);
+
+    const w = ZONE_WIDTH[level];
+    const left = 100 - w; // 例: 92
+    const ok = cur >= left; // 右端ゾーン内でとめたら成功
+
+    if(ok){
+      msg.style.color = 'var(--ok)';
+      msg.textContent = '😊 やったね！';
+      say('やったね！');
+      buzz(70);
+      starCount++;
+      starsEl.textContent = `⭐️ x ${starCount}`;
+    }else{
+      msg.style.color = 'var(--ng)';
+      msg.textContent = 'おしい… もういっかい！';
+      say('おしい、もういっかい！');
+    }
+    act.textContent = 'もういっかい';
+  }
+
+  function tick(now = performance.now()){
+    const elapsed = now - startAt;
+    const ratio = Math.min(1, elapsed / dur);
+    cur = ratio * 100;
+    bar.style.width = cur + '%';
+
+    if(running && cur < 100){
+      raf = requestAnimationFrame(tick);
+    }else if(cur >= 100){
+      // 自動終了：時間切れ（右端まで行った）
+      running = false;
+      act.textContent = 'もういっかい';
+      msg.style.color = '#6b7280';
+      msg.textContent = 'おわり！ もういっかい やってみよう。';
+      say('おわり！ もういっかい！');
+    }
+  }
+
+  // 操作：Pointer一本化（タップ/クリック共通）
+  act.addEventListener('pointerdown', e=>{
+    e.preventDefault();
+    running ? stop() : start();
+  });
+
+  // キーボード（Space/Enter）
+  window.addEventListener('keydown', e=>{
+    const k = e.key.toLowerCase();
+    if(k === ' ' || k === 'enter'){
+      e.preventDefault();
+      running ? stop() : start();
+    }
+  });
+
+  // 難易度チップ
+  chips.easy.addEventListener('pointerdown', e=>{ e.preventDefault(); setLevel('easy'); });
+  chips.normal.addEventListener('pointerdown', e=>{ e.preventDefault(); setLevel('normal'); });
+  chips.hard.addEventListener('pointerdown', e=>{ e.preventDefault(); setLevel('hard'); });
+
+  // はやさ
+  speed.addEventListener('input', e=>{
+    dur = mapToDuration(+e.target.value);
+    updateSpeedText(e.target.value);
+  });
+
+  // 初期化
+  setLevel('easy');
+  updateSpeedText(speed.value);
+})();
+</script>
+</body>
+</html>
